@@ -84,6 +84,14 @@
                             </div>
 
                             <div class="mb-3">
+                                <label class="form-label" for="year_level">Year Level *</label>
+                                {{ form.year_level(class='form-select form-select-lg', id='year_level') }}
+                                {% for error in form.year_level.errors %}
+                                    <div class="text-danger small mt-1">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+
+                            <div class="mb-3">
                                 <label class="form-label">Password *</label>
                                 <div class="input-group input-group-lg">
                                     {{ form.password(class='form-control', id='passwordField', placeholder='At least 10 characters', minlength='10') }}
@@ -105,6 +113,15 @@
                                     </button>
                                 </div>
                                 {% for error in form.confirm_password.errors %}
+                                    <div class="text-danger small mt-1">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+
+                            <div class="mb-4">
+                                <label class="form-label" for="captcha_answer">Security check *</label>
+                                <div class="form-text mb-2">{{ captcha_question }} Solve the problem to verify your registration.</div>
+                                {{ form.captcha_answer(class='form-control form-control-lg', id='captcha_answer', inputmode='numeric', autocomplete='off', placeholder='Enter the answer') }}
+                                {% for error in form.captcha_answer.errors %}
                                     <div class="text-danger small mt-1">{{ error }}</div>
                                 {% endfor %}
                             </div>

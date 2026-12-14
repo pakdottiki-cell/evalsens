@@ -115,7 +115,7 @@
                                                 <td>{{ row.faculty.department }}</td>
                                                 <td><span class="badge-soft-success">{{ row.average_rating }}</span></td>
                                                 <td>
-                                                    <span class="{% if row.dominant_sentiment == 'positive' %}badge-soft-success{% elif row.dominant_sentiment == 'negative' %}badge-soft-danger{% else %}badge-soft-warning{% endif %}">
+                                                    <span class="sentiment-badge {% if row.dominant_sentiment == 'positive' %}badge-soft-success{% elif row.dominant_sentiment == 'negative' %}badge-soft-danger{% else %}badge-soft-warning{% endif %}">
                                                         {{ row.dominant_sentiment|title }}
                                                     </span>
                                                 </td>

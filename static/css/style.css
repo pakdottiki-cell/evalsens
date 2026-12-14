@@ -318,6 +318,11 @@ p, span, div, td, th {
     color: var(--gray-mid);
 }
 
+.sentiment-badge {
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
 .status-active,
 .status-inactive {
     display: inline-flex;

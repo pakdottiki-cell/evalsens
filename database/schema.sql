@@ -16,6 +16,7 @@ CREATE TABLE users (
     password_hash VARCHAR(128) NOT NULL,
     role VARCHAR(20) DEFAULT 'student' NOT NULL,
     department VARCHAR(50) NOT NULL,
+    year_level VARCHAR(20) NULL,
     is_active TINYINT(1) DEFAULT 1,
     must_change_password TINYINT(1) NOT NULL DEFAULT 0,
     inactive_since DATETIME NULL,

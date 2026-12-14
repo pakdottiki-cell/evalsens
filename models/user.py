@@ -13,6 +13,7 @@ class User(UserMixin, db.Model):
     password_hash = db.Column(db.String(128), nullable=False)
     role = db.Column(db.String(20), default='student', nullable=False, index=True)
     department = db.Column(db.String(100), nullable=True)
+    year_level = db.Column(db.String(20), nullable=True)
     is_active = db.Column(db.Boolean, default=True)
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
     date_created = db.Column(db.DateTime, default=now_ph_naive)

@@ -33,6 +33,46 @@
 
         <div class="col-lg-9">
             <div class="card card-soft mb-4">
+                <div class="card-header bg-white border-0 pt-4 px-4">
+                    <h4 class="mb-1">Department overall ratings</h4>
+                    <p class="text-muted mb-0">Ratings are averaged across submitted evaluation forms for the selected semester.</p>
+                    {% if selected_semester %}<a href="{{ url_for('admin.download_department_report', semester_id=selected_semester.id, department=selected_department) }}" class="btn btn-sm btn-outline-teal mt-3">Download Department PDF</a>{% endif %}
+                </div>
+                <div class="card-body px-4 pb-4">
+                    {% for dept in department_summaries %}
+                    {% set department_id = 'departmentSummary' ~ loop.index %}
+                    <div class="mb-3 border rounded p-3">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                            <button class="btn btn-link p-0 text-decoration-none text-start" type="button" data-bs-toggle="collapse" data-bs-target="#{{ department_id }}" aria-expanded="false" aria-controls="{{ department_id }}"><h5 class="mb-0">{{ dept.name }} <i class="fa-solid fa-chevron-down small"></i></h5></button>
+                            <div class="d-flex align-items-center gap-3 flex-wrap"><span class="badge bg-teal">Overall: {{ dept.overall_rating if dept.overall_rating is not none else 'N/A' }} / 5</span><span class="small text-muted">Positive {{ dept.sentiment.positive }}% · Neutral {{ dept.sentiment.neutral }}% · Negative {{ dept.sentiment.negative }}%</span><span class="small text-muted">{{ dept.evaluation_count }} forms • {{ dept.instructors|length }} instructors</span></div>
+                        </div>
+                        <div class="collapse" id="{{ department_id }}">
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead><tr><th>Instructor</th><th>Overall / 5</th><th>Instructional / 5</th><th>Personal &amp; Social / 5</th><th>Positive</th><th>Neutral</th><th>Negative</th><th>Forms</th></tr></thead>
+                                <tbody>
+                                    {% for instructor in dept.instructors %}
+                                    <tr>
+                                        <td>{{ instructor.name }}</td>
+                                        <td>
+                                            {% if instructor.average_rating is not none %}
+                                            <div class="d-flex justify-content-between small mb-1"><span>{{ instructor.average_rating }} / 5</span><span>{{ ((instructor.average_rating / 5) * 100)|round|int }}%</span></div>
+                                            <div class="progress" role="progressbar" aria-label="{{ instructor.name }} overall rating" aria-valuenow="{{ ((instructor.average_rating / 5) * 100)|round|int }}" aria-valuemin="0" aria-valuemax="100" style="height: 8px; min-width: 90px"><div class="progress-bar bg-teal" style="width: {{ ((instructor.average_rating / 5) * 100)|round|int }}%"></div></div>
+                                            {% else %}<span class="text-muted">N/A</span>{% endif %}
+                                        </td>
+                                        <td>{{ instructor.avg_instructional if instructor.avg_instructional is not none else 'N/A' }}</td><td>{{ instructor.avg_personal_social if instructor.avg_personal_social is not none else 'N/A' }}</td><td>{{ instructor.sentiment.positive }}%</td><td>{{ instructor.sentiment.neutral }}%</td><td>{{ instructor.sentiment.negative }}%</td><td>{{ instructor.evaluation_count }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        </div>
+                    </div>
+                    {% else %}<p class="text-muted mb-0">No departments available.</p>{% endfor %}
+                </div>
+            </div>
+
+            <div class="card card-soft mb-4">
                 <div class="card-body p-4">
                     <h4 class="mb-1">Report filters</h4>
                     <form method="GET" class="row g-3 align-items-end" id="facultyReportFilters">
@@ -144,6 +184,7 @@
                                 <option value="rating_asc">Rating (Lowest to Highest)</option>
                                 </select>
                             </div>
+                            {% if selected_semester %}<a id="facultyComparisonPdf" class="btn btn-outline-teal align-self-end" href="{{ url_for('admin.download_faculty_comparison', semester_id=selected_semester.id) }}">Download printable PDF</a>{% endif %}
                         </div>
                     </div>
                 </div>
@@ -311,6 +352,20 @@
 {% endfor %}
 <script>
 (() => {
+    const comparisonPdf = document.getElementById('facultyComparisonPdf');
+    const comparisonDepartment = document.getElementById('facultyRatingsDepartment');
+    const comparisonSort = document.getElementById('facultyRatingsSort');
+    const updateComparisonPdf = () => {
+        if (!comparisonPdf) return;
+        const url = new URL(comparisonPdf.href, window.location.href);
+        if (comparisonDepartment?.value) url.searchParams.set('department', comparisonDepartment.value);
+        if (comparisonSort?.value) url.searchParams.set('sort_by', comparisonSort.value);
+        comparisonPdf.href = url.toString();
+    };
+    comparisonDepartment?.addEventListener('change', updateComparisonPdf);
+    comparisonSort?.addEventListener('change', updateComparisonPdf);
+    updateComparisonPdf();
+
     const input = document.getElementById('instructorSearch');
     const suggestions = document.getElementById('instructorSuggestions');
     const department = document.querySelector('#facultyReportFilters select[name="department"]');

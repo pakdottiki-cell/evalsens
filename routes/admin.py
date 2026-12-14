@@ -21,7 +21,7 @@ from utils.keyword_extractor import (
     extract_keywords,
     generate_wordcloud,
 )
-from utils.pdf_generator import build_all_reports_pdf, build_faculty_report_pdf
+from utils.pdf_generator import build_all_reports_pdf, build_department_summary_pdf, build_faculty_comparison_pdf, build_faculty_report_pdf
 from utils.recommendations import generate_recommendations
 from utils.timezone_utils import now_ph_naive
 
@@ -505,7 +505,51 @@ def reports():
             "recommendations": recs,
         })
 
-    departments = sorted({row["department"] for row in faculty_rows if row["department"]})
+    # Department summaries use every active instructor, including instructors
+    # without submissions in the selected semester. Scores are weighted by forms.
+    department_members = {}
+    for faculty in Faculty.query.filter_by(is_active=True).order_by(Faculty.department.asc(), Faculty.full_name.asc()).all():
+        dept = faculty.department or "Unassigned Department"
+        department_members.setdefault(dept, []).append(faculty)
+
+    departments = sorted(department_members)
+    department_summaries = []
+    for dept, members in department_members.items():
+        instructor_rows = []
+        all_evaluations = []
+        for faculty in members:
+            query = visible_evaluations(Evaluation.query).filter_by(faculty_id=faculty.id)
+            if selected_semester:
+                query = query.filter_by(semester_id=selected_semester.id)
+            evaluations = query.all()
+            all_evaluations.extend(evaluations)
+            instructor_rows.append({
+                "name": faculty.full_name,
+                "average_rating": round(sum(float(e.overall_rating) for e in evaluations) / len(evaluations), 2) if evaluations else None,
+                "evaluation_count": len(evaluations),
+                "avg_instructional": round(sum(_avg_instructional(e) for e in evaluations) / len(evaluations), 2) if evaluations else None,
+                "avg_personal_social": round(sum(_avg_personal_social(e) for e in evaluations) / len(evaluations), 2) if evaluations else None,
+                "sentiment": sentiment_percentages(evaluations),
+            })
+        instructor_rows.sort(
+            key=lambda row: row["average_rating"] if row["average_rating"] is not None else -1,
+            reverse=True,
+        )
+        department_summaries.append({
+            "name": dept,
+            "instructors": instructor_rows,
+            "evaluation_count": len(all_evaluations),
+            "overall_rating": round(sum(float(e.overall_rating) for e in all_evaluations) / len(all_evaluations), 2) if all_evaluations else None,
+            "sentiment": sentiment_percentages(all_evaluations),
+        })
+
+    department_summaries.sort(
+        key=lambda row: row["overall_rating"] if row["overall_rating"] is not None else -1,
+        reverse=True,
+    )
+
+    if selected_department != "all":
+        department_summaries = [row for row in department_summaries if row["name"] == selected_department or (selected_department == "" and row["name"] == "Unassigned Department")]
 
     if selected_department != "all":
         faculty_rows = [row for row in faculty_rows if row["department"] == selected_department]
@@ -524,6 +568,7 @@ def reports():
         semester_options=semester_options,
         selected_semester=selected_semester,
         faculty_rows=faculty_rows,
+        department_summaries=department_summaries,
         department_options=departments,
         selected_department=selected_department,
         selected_sort_by=sort_by,
@@ -547,6 +592,27 @@ def download_all_reports():
     semester_id = request.args.get("semester_id", type=int)
     selected_semester = get_selected_semester(semester_id)
     pdf_buffer, filename = build_all_reports_pdf(selected_semester.id)
+    return send_file(pdf_buffer, as_attachment=True, download_name=filename, mimetype="application/pdf")
+
+
+@admin_bp.route("/reports/departments/download")
+@admin_required
+def download_department_report():
+    semester_id = request.args.get("semester_id", type=int)
+    selected_semester = get_selected_semester(semester_id)
+    department = request.args.get("department", default="all", type=str)
+    pdf_buffer, filename = build_department_summary_pdf(selected_semester.id, department)
+    return send_file(pdf_buffer, as_attachment=True, download_name=filename, mimetype="application/pdf")
+
+
+@admin_bp.route("/reports/faculty-comparison/download")
+@admin_required
+def download_faculty_comparison():
+    semester_id = request.args.get("semester_id", type=int)
+    selected_semester = get_selected_semester(semester_id)
+    department = request.args.get("department", default="all", type=str)
+    sort_by = request.args.get("sort_by", default="department", type=str)
+    pdf_buffer, filename = build_faculty_comparison_pdf(selected_semester.id, department, sort_by)
     return send_file(pdf_buffer, as_attachment=True, download_name=filename, mimetype="application/pdf")
 
 

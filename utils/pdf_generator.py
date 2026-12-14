@@ -338,13 +338,107 @@ def build_faculty_report_pdf(faculty_id, semester_id):
     return buffer, f"faculty_report_{faculty_id}_{semester_id}.pdf"
 
 
+def _departments_by_rating(departments, semester_id):
+    ranked = []
+    for name, members in departments.items():
+        evaluations = []
+        instructor_scores = {}
+        for faculty in members:
+            faculty_evaluations = (
+                visible_evaluations(Evaluation.query)
+                .filter_by(faculty_id=faculty.id, semester_id=semester_id)
+                .all()
+            )
+            evaluations.extend(faculty_evaluations)
+            instructor_scores[faculty.id] = (
+                sum(float(item.overall_rating) for item in faculty_evaluations) / len(faculty_evaluations)
+                if faculty_evaluations else None
+            )
+        score = sum(float(item.overall_rating) for item in evaluations) / len(evaluations) if evaluations else None
+        members.sort(key=lambda faculty: instructor_scores[faculty.id] if instructor_scores[faculty.id] is not None else -1, reverse=True)
+        ranked.append((name, members, score))
+    ranked.sort(key=lambda item: item[2] if item[2] is not None else -1, reverse=True)
+    return [(name, members) for name, members, _ in ranked]
+
+
 def build_all_reports_pdf(semester_id):
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=110, bottomMargin=30)
     styles = getSampleStyleSheet()
 
     story = []
-    faculties = Faculty.query.filter_by(is_active=True).order_by(Faculty.full_name.asc()).all()
+    semester = Semester.query.get_or_404(semester_id)
+    faculties = Faculty.query.filter_by(is_active=True).order_by(Faculty.department.asc(), Faculty.full_name.asc()).all()
+    styles["Heading1"].fontSize = 15
+    styles["Heading1"].leading = 18
+    styles["Heading2"].fontSize = 11
+    styles["Normal"].fontSize = 9
+    summary_body = styles["BodyText"].clone("DepartmentSummaryBody")
+    summary_body.fontSize = 7.5
+    summary_body.leading = 9
+    summary_header = summary_body.clone("DepartmentSummaryHeader")
+    summary_header.textColor = colors.white
+    summary_header.fontName = "Helvetica-Bold"
+    story.extend([
+        Paragraph("<b>Department Evaluation Summary</b>", styles["Heading1"]),
+        Paragraph(f"<b>Semester:</b> {escape(str(semester.label))} • {escape(str(semester.school_year))}", styles["Normal"]),
+        Paragraph("Department ratings are averaged across submitted evaluation forms. Instructors without forms are listed as N/A.", styles["Normal"]),
+        Spacer(1, 10),
+    ])
+    departments = {}
+    for faculty in faculties:
+        departments.setdefault(faculty.department or "Unassigned Department", []).append(faculty)
+    departments = dict(_departments_by_rating(departments, semester_id))
+    faculties = [faculty for members in departments.values() for faculty in members]
+    for department_index, (dept, members) in enumerate(departments.items()):
+        if department_index:
+            story.append(PageBreak())
+        department_evaluations = []
+        rows = [["Instructor", "Overall / 5", "Instructional / 5", "Personal & Social / 5", "Forms"]]
+        for faculty in members:
+            evaluations = visible_evaluations(Evaluation.query).filter_by(faculty_id=faculty.id, semester_id=semester_id).all()
+            department_evaluations.extend(evaluations)
+            rows.append([
+                faculty.full_name,
+                round(sum(float(e.overall_rating) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                round(sum(_avg_18(e) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                round(sum(_avg_9(e) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                len(evaluations),
+            ])
+        overall = round(sum(float(e.overall_rating) for e in department_evaluations) / len(department_evaluations), 2) if department_evaluations else "N/A"
+        sentiment = sentiment_percentages(department_evaluations)
+        story.append(Paragraph(f"<b>{escape(str(dept))}</b> — Overall rating: {overall} / 5; {len(department_evaluations)} forms; {len(members)} instructors", styles["Heading1"]))
+        story.append(Paragraph(f"<b>Department sentiment:</b> Positive {sentiment['positive']}% • Neutral {sentiment['neutral']}% • Negative {sentiment['negative']}%", styles["Normal"]))
+        story.append(Paragraph("Score table", styles["Heading2"]))
+        table = Table(_table_paragraphs(rows, summary_body, summary_header), colWidths=[145, 75, 85, 105, 45], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F2044")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        sentiment_rows = [["Instructor", "Positive", "Neutral", "Negative"]]
+        for faculty in members:
+            evaluations = visible_evaluations(Evaluation.query).filter_by(faculty_id=faculty.id, semester_id=semester_id).all()
+            ratings = sentiment_percentages(evaluations)
+            sentiment_rows.append([faculty.full_name, f"{ratings['positive']}%", f"{ratings['neutral']}%", f"{ratings['negative']}%"])
+        sentiment_table = Table(_table_paragraphs(sentiment_rows, summary_body, summary_header), colWidths=[230, 90, 90, 90], repeatRows=1)
+        sentiment_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0D9488")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.extend([table, Spacer(1, 8), Paragraph("Sentiment analysis table", styles["Heading2"]), sentiment_table])
+    story.append(PageBreak())
     added = 0
 
     for faculty in faculties:
@@ -359,4 +453,159 @@ def build_all_reports_pdf(semester_id):
     doc.build(story, onFirstPage=_draw_page_header, onLaterPages=_draw_page_header)
     buffer.seek(0)
     return buffer, f"all_faculty_reports_semester_{semester_id}.pdf"
+
+
+def build_department_summary_pdf(semester_id, selected_department="all"):
+    """Build a print-ready PDF containing department ratings and instructor lists."""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=110, bottomMargin=30)
+    styles = getSampleStyleSheet()
+    styles["Heading1"].fontSize = 15
+    styles["Heading2"].fontSize = 11
+    styles["Normal"].fontSize = 9
+    body = styles["BodyText"].clone("DeptPdfBody")
+    body.fontSize = 8
+    body.leading = 10
+    header = body.clone("DeptPdfHeader")
+    header.textColor = colors.white
+    header.fontName = "Helvetica-Bold"
+
+    semester = Semester.query.get_or_404(semester_id)
+    faculties = Faculty.query.filter_by(is_active=True).order_by(Faculty.department.asc(), Faculty.full_name.asc()).all()
+    departments = {}
+    for faculty in faculties:
+        departments.setdefault(faculty.department or "Unassigned Department", []).append(faculty)
+    departments = dict(_departments_by_rating(departments, semester_id))
+    if selected_department != "all":
+        departments = {name: members for name, members in departments.items() if name == selected_department}
+
+    story = [
+        Paragraph("<b>Department Evaluation Summary</b>", styles["Heading1"]),
+        Paragraph(f"<b>Semester:</b> {escape(str(semester.label))} • {escape(str(semester.school_year))}", styles["Normal"]),
+        Paragraph("Ratings are averaged across submitted evaluation forms. Active instructors without submissions are listed as N/A.", styles["Normal"]),
+        Spacer(1, 12),
+    ]
+    for department_index, (dept, members) in enumerate(departments.items()):
+        if department_index:
+            story.append(PageBreak())
+        evaluations_by_faculty = []
+        rows = [["Instructor", "Overall / 5", "Instructional / 5", "Personal & Social / 5", "Forms"]]
+        for faculty in members:
+            evaluations = visible_evaluations(Evaluation.query).filter_by(faculty_id=faculty.id, semester_id=semester_id).all()
+            evaluations_by_faculty.extend(evaluations)
+            rows.append([
+                faculty.full_name,
+                round(sum(float(e.overall_rating) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                round(sum(_avg_18(e) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                round(sum(_avg_9(e) for e in evaluations) / len(evaluations), 2) if evaluations else "N/A",
+                len(evaluations),
+            ])
+        overall = round(sum(float(e.overall_rating) for e in evaluations_by_faculty) / len(evaluations_by_faculty), 2) if evaluations_by_faculty else "N/A"
+        sentiment = sentiment_percentages(evaluations_by_faculty)
+        story.append(Paragraph(f"<b>{escape(str(dept))}</b> — Overall rating: {overall} / 5; {len(evaluations_by_faculty)} forms; {len(members)} instructors", styles["Heading1"]))
+        story.append(Paragraph(f"<b>Department sentiment:</b> Positive {sentiment['positive']}% • Neutral {sentiment['neutral']}% • Negative {sentiment['negative']}%", styles["Normal"]))
+        story.append(Paragraph("Score table", styles["Heading2"]))
+        table = Table(_table_paragraphs(rows, body, header), colWidths=[145, 75, 85, 105, 45], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F2044")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        sentiment_rows = [["Instructor", "Positive", "Neutral", "Negative"]]
+        for faculty in members:
+            evaluations = visible_evaluations(Evaluation.query).filter_by(faculty_id=faculty.id, semester_id=semester_id).all()
+            ratings = sentiment_percentages(evaluations)
+            sentiment_rows.append([faculty.full_name, f"{ratings['positive']}%", f"{ratings['neutral']}%", f"{ratings['negative']}%"])
+        sentiment_table = Table(_table_paragraphs(sentiment_rows, body, header), colWidths=[230, 90, 90, 90], repeatRows=1)
+        sentiment_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0D9488")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.extend([table, Spacer(1, 8), Paragraph("Sentiment analysis table", styles["Heading2"]), sentiment_table])
+
+    doc.build(story, onFirstPage=_draw_page_header, onLaterPages=_draw_page_header)
+    buffer.seek(0)
+    suffix = "all" if selected_department == "all" else "department"
+    return buffer, f"department_summary_{suffix}_semester_{semester_id}.pdf"
+
+
+def build_faculty_comparison_pdf(semester_id, selected_department="all", sort_by="department"):
+    """Build a print-ready comparison table for the faculty rating chart."""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=110, bottomMargin=30)
+    styles = getSampleStyleSheet()
+    styles["Heading1"].fontSize = 15
+    styles["Normal"].fontSize = 9
+    body = styles["BodyText"].clone("ComparisonBody")
+    body.fontSize = 8
+    body.leading = 10
+    header = body.clone("ComparisonHeader")
+    header.textColor = colors.white
+    header.fontName = "Helvetica-Bold"
+
+    semester = Semester.query.get_or_404(semester_id)
+    faculties = Faculty.query.filter_by(is_active=True).all()
+    results = []
+    for faculty in faculties:
+        evaluations = visible_evaluations(Evaluation.query).filter_by(
+            faculty_id=faculty.id, semester_id=semester_id
+        ).all()
+        if selected_department != "all" and (faculty.department or "Unassigned Department") != selected_department:
+            continue
+        sentiment = sentiment_percentages(evaluations)
+        results.append({
+            "name": faculty.full_name,
+            "department": faculty.department or "Unassigned Department",
+            "rating": sum(float(item.overall_rating) for item in evaluations) / len(evaluations) if evaluations else 0,
+            "forms": len(evaluations),
+            "sentiment": sentiment,
+        })
+    if sort_by == "rating_asc":
+        results.sort(key=lambda item: (item["rating"], item["name"].casefold()))
+    elif sort_by == "rating_desc":
+        results.sort(key=lambda item: (-item["rating"], item["name"].casefold()))
+    else:
+        results.sort(key=lambda item: (item["department"].casefold(), -item["rating"], item["name"].casefold()))
+
+    rows = [["Instructor", "Department", "Overall / 5", "Positive", "Neutral", "Negative", "Forms"]]
+    for item in results:
+        rows.append([
+            item["name"], item["department"], f"{item['rating']:.2f}",
+            f"{item['sentiment']['positive']}%", f"{item['sentiment']['neutral']}%",
+            f"{item['sentiment']['negative']}%", item["forms"],
+        ])
+    story = [
+        Paragraph("<b>Faculty Rating Comparison</b>", styles["Heading1"]),
+        Paragraph(f"<b>Semester:</b> {escape(str(semester.label))} • {escape(str(semester.school_year))}", styles["Normal"]),
+        Paragraph(f"<b>Department:</b> {escape(selected_department if selected_department != 'all' else 'All Departments')}", styles["Normal"]),
+        Paragraph("Ratings are means of submitted evaluation forms. Sentiment values show the percentage of forms in each category.", styles["Normal"]),
+        Spacer(1, 12),
+    ]
+    table = Table(_table_paragraphs(rows, body, header), colWidths=[125, 95, 65, 55, 55, 55, 45], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F2044")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(table)
+    doc.build(story, onFirstPage=_draw_page_header, onLaterPages=_draw_page_header)
+    buffer.seek(0)
+    suffix = "all" if selected_department == "all" else "department"
+    return buffer, f"faculty_rating_comparison_{suffix}_semester_{semester_id}.pdf"
 

@@ -1,10 +1,11 @@
 import re
+import secrets
 import time
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_user, logout_user, login_required
 from flask_wtf import FlaskForm
-from wtforms import HiddenField, PasswordField, StringField, SubmitField
-from wtforms.validators import DataRequired, Length, EqualTo, ValidationError
+from wtforms import HiddenField, PasswordField, SelectField, StringField, SubmitField
+from wtforms.validators import DataRequired, Length, EqualTo, Regexp, ValidationError
 
 from models.user import User
 from app import db
@@ -16,6 +17,14 @@ auth_bp = Blueprint("auth", __name__)
 _LOGIN_ATTEMPTS = {}
 MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_SECONDS = 300
+YEAR_LEVEL_CHOICES = [(f"{year}{suffix} Year", f"{year}{suffix} Year") for year, suffix in [(1, "st"), (2, "nd"), (3, "rd"), (4, "th"), (5, "th")]]
+
+
+def _new_registration_captcha():
+    first = secrets.randbelow(9) + 1
+    second = secrets.randbelow(9) + 1
+    session["registration_captcha_answer"] = first + second
+    session["registration_captcha_question"] = f"What is {first} + {second}?"
 
 
 def clean_input(value):
@@ -76,8 +85,10 @@ class RegistrationForm(FlaskForm):
     full_name = StringField("Full Name", validators=[DataRequired(), Length(min=2, max=100)])
     email = StringField("Email (optional)", validators=[Length(max=120)])
     department = StringField("Department", validators=[DataRequired(), Length(min=2, max=100)])
+    year_level = SelectField("Year Level", choices=[("", "Select your year level")] + YEAR_LEVEL_CHOICES, validators=[DataRequired(message="Select your year level.")])
     password = PasswordField("Password", validators=[DataRequired(), Length(min=10, max=128)])
     confirm_password = PasswordField("Confirm Password", validators=[DataRequired(), EqualTo('password')])
+    captcha_answer = StringField("CAPTCHA answer", validators=[DataRequired(message="Enter the CAPTCHA answer."), Regexp(r"^\d{1,2}$", message="Enter the numeric CAPTCHA answer.")])
     submit = SubmitField("Register")
 
     def validate_password(self, password):
@@ -98,6 +109,11 @@ class RegistrationForm(FlaskForm):
             user = User.query.filter_by(student_id=student_id.data).first()
             if user:
                 raise ValidationError("Student ID already registered.")
+
+    def validate_captcha_answer(self, captcha_answer):
+        expected = session.get("registration_captcha_answer")
+        if expected is None or captcha_answer.data != str(expected):
+            raise ValidationError("CAPTCHA answer is incorrect. Try the new question.")
 
 
 class ChangePasswordForm(FlaskForm):
@@ -259,6 +275,8 @@ def register():
     if current_user.is_authenticated:
         return redirect(url_for("student.dashboard"))
 
+    if request.method == "GET" or "registration_captcha_answer" not in session:
+        _new_registration_captcha()
     form = RegistrationForm()
 
     if form.validate_on_submit():
@@ -271,6 +289,7 @@ def register():
             # the hidden role field supplied by the browser.
             role="student",
             department=clean_input(form.department.data),
+            year_level=form.year_level.data,
             is_active=True
         )
         user.set_password(form.password.data)
@@ -278,10 +297,18 @@ def register():
         db.session.add(user)
         db.session.commit()
 
+        session.pop("registration_captcha_answer", None)
+        session.pop("registration_captcha_question", None)
         flash("Registration successful! Please log in.", "success")
         return redirect(url_for("auth.login"))
 
-    return render_template("auth/register.html", form=form)
+    if request.method == "POST":
+        _new_registration_captcha()
+    return render_template(
+        "auth/register.html",
+        form=form,
+        captcha_question=session.get("registration_captcha_question"),
+    )
 
 
 # =========================

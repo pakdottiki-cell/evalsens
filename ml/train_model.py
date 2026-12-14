@@ -90,7 +90,9 @@ def train_and_save():
         x_temp, y_temp, test_size=0.50, random_state=42, stratify=y_temp
     )
 
-    vectorizer = TfidfVectorizer(max_features=5000, ngram_range=(1, 2))
+    # Keep the emoji feature tokens from the emoji dataset in the vocabulary;
+    # a fixed 5,000-feature cap can otherwise discard rare symbols entirely.
+    vectorizer = TfidfVectorizer(max_features=None, ngram_range=(1, 2))
     x_train_vec = vectorizer.fit_transform(x_train)
     x_val_vec = vectorizer.transform(x_val)
     x_test_vec = vectorizer.transform(x_test)

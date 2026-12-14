@@ -182,6 +182,13 @@ def create_app():
     with app.app_context():
         try:
             db.create_all()
+            if "year_level" not in {
+                column["name"] for column in inspect(db.engine).get_columns("users")
+            }:
+                with db.engine.begin() as connection:
+                    connection.execute(text(
+                        "ALTER TABLE users ADD COLUMN year_level VARCHAR(20) NULL"
+                    ))
             if "inactive_since" not in {
                 column["name"] for column in inspect(db.engine).get_columns("users")
             }:

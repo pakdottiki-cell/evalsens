@@ -1,3 +1,4 @@
+import csv
 import re
 import string
 import zipfile
@@ -103,6 +104,39 @@ NEGATION_TOKENS = {
 
 english_stopwords = _base_stopwords - NEGATION_TOKENS
 
+# Keep emoji rows useful to both training and prediction by mapping each known
+# symbol to a stable alphabetic feature token (for example, emojiuonefsixzeroone).
+_HEX_WORDS = {
+    "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
+    "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine",
+    "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f",
+}
+
+
+def _emoji_feature(symbol):
+    codepoints = "".join("u" + "".join(_HEX_WORDS[digit] for digit in format(ord(char), "x")) for char in symbol)
+    return f"emoji{codepoints}"
+
+
+def _load_emoji_features():
+    emoji_path = Path(__file__).with_name("emoji_sentiment.csv")
+    if not emoji_path.exists():
+        return {}
+    with emoji_path.open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        source_column = "emoji" if "emoji" in (reader.fieldnames or []) else "comment"
+        if source_column not in (reader.fieldnames or []):
+            return {}
+        return {
+            row[source_column]: _emoji_feature(row[source_column])
+            for row in reader
+            if row.get(source_column)
+        }
+
+
+EMOJI_FEATURES = _load_emoji_features()
+EMOJI_PATTERN = re.compile("|".join(re.escape(symbol) for symbol in sorted(EMOJI_FEATURES, key=len, reverse=True))) if EMOJI_FEATURES else None
+
 NEGATION_WORDS = {"not", "no", "never", "cannot"}
 CONTRACTION_EXPANSIONS = {
     "can't": "can not",
@@ -126,6 +160,9 @@ CONTRACTION_EXPANSIONS = {
 
 def _normalize_text(text: str) -> str:
     text = (text or "").lower()
+
+    if EMOJI_PATTERN:
+        text = EMOJI_PATTERN.sub(lambda match: f" {EMOJI_FEATURES[match.group(0)]} ", text)
 
     # Remove URLs/emails
     text = re.sub(r"http[s]?://\S+|www\.\S+", " ", text)
